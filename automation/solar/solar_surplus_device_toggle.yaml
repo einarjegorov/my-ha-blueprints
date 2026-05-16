@@ -1,0 +1,191 @@
+blueprint:
+  name: Solar surplus device toggle
+  description: >
+    Toggle a device on or off based on configurable solar production, grid import,
+    and grid export thresholds. Delays are applied before each action so passing
+    clouds do not rapidly toggle the device.
+  domain: automation
+  input:
+    solar_power_flow:
+      name: Solar power flow
+      description: Sensor reporting current solar production power.
+      selector:
+        entity:
+          filter:
+            domain: sensor
+    grid_import_power_flow:
+      name: Grid import power flow
+      description: Sensor reporting current power imported from the grid.
+      selector:
+        entity:
+          filter:
+            domain: sensor
+    grid_export_power_flow:
+      name: Grid export power flow
+      description: Sensor reporting current power exported to the grid.
+      selector:
+        entity:
+          filter:
+            domain: sensor
+
+    device_on_action:
+      name: Device's on action
+      description: Action to run when the configured thresholds remain satisfied.
+      selector:
+        action:
+    device_off_action:
+      name: Device's off action
+      description: Action to run when the configured thresholds remain unsatisfied.
+      selector:
+        action:
+
+    on_action_conditions:
+      name: Advanced on action conditions
+      description: Additional Home Assistant conditions that must pass before the on action runs.
+      default: []
+      selector:
+        condition:
+    off_action_conditions:
+      name: Advanced off action conditions
+      description: Additional Home Assistant conditions that must pass before the off action runs.
+      default: []
+      selector:
+        condition:
+
+    turn_on_delay:
+      name: Turn on delay
+      description: How long the thresholds must remain satisfied before the on action runs.
+      default:
+        minutes: 5
+      selector:
+        duration:
+    turn_off_delay:
+      name: Turn off delay
+      description: How long the thresholds must remain unsatisfied before the off action runs.
+      default:
+        minutes: 10
+      selector:
+        duration:
+
+    use_solar_threshold:
+      name: Use solar production threshold
+      description: Require solar production to be at or above the configured value.
+      default: true
+      selector:
+        boolean:
+    solar_production_threshold:
+      name: Solar production threshold value
+      description: Minimum solar production power required.
+      default: 1000
+      selector:
+        number:
+          min: 0
+          max: 20000
+          step: 50
+          mode: box
+          unit_of_measurement: W
+
+    use_grid_import_threshold:
+      name: Use grid import threshold
+      description: Require grid import power to be at or below the configured value.
+      default: true
+      selector:
+        boolean:
+    grid_import_threshold:
+      name: Grid import threshold value
+      description: Maximum grid import power allowed.
+      default: 100
+      selector:
+        number:
+          min: 0
+          max: 20000
+          step: 50
+          mode: box
+          unit_of_measurement: W
+
+    use_grid_export_threshold:
+      name: Use grid export threshold
+      description: Require grid export power to be at or above the configured value.
+      default: false
+      selector:
+        boolean:
+    grid_export_threshold:
+      name: Grid export threshold value
+      description: Minimum grid export power required.
+      default: 500
+      selector:
+        number:
+          min: 0
+          max: 20000
+          step: 50
+          mode: box
+          unit_of_measurement: W
+
+    threshold_logic:
+      name: Threshold logic
+      description: Choose whether enabled thresholds must all pass, or whether any one may pass.
+      default: and
+      selector:
+        select:
+          options:
+            - label: All enabled thresholds pass
+              value: and
+            - label: Any enabled threshold passes
+              value: or
+
+mode: queued
+max: 10
+max_exceeded: silent
+
+trigger_variables:
+  solar_entity: !input solar_power_flow
+  grid_import_entity: !input grid_import_power_flow
+  grid_export_entity: !input grid_export_power_flow
+  use_solar_threshold: !input use_solar_threshold
+  use_grid_import_threshold: !input use_grid_import_threshold
+  use_grid_export_threshold: !input use_grid_export_threshold
+  solar_production_threshold: !input solar_production_threshold
+  grid_import_threshold: !input grid_import_threshold
+  grid_export_threshold: !input grid_export_threshold
+  threshold_logic: !input threshold_logic
+
+trigger:
+  - platform: template
+    id: turn_on
+    value_template: >
+      {% set solar_ok = (states(solar_entity) | float(0)) >= (solar_production_threshold | float(0)) %}
+      {% set import_ok = (states(grid_import_entity) | float(999999)) <= (grid_import_threshold | float(0)) %}
+      {% set export_ok = (states(grid_export_entity) | float(0)) >= (grid_export_threshold | float(0)) %}
+      {% set enabled = [use_solar_threshold, use_grid_import_threshold, use_grid_export_threshold] | select('eq', true) | list | count %}
+      {% set passed = ((use_solar_threshold and solar_ok) | int) + ((use_grid_import_threshold and import_ok) | int) + ((use_grid_export_threshold and export_ok) | int) %}
+      {% set thresholds_ok = enabled > 0 and ((threshold_logic == 'or' and passed > 0) or (threshold_logic == 'and' and passed == enabled)) %}
+      {{ thresholds_ok }}
+    for: !input turn_on_delay
+  - platform: template
+    id: turn_off
+    value_template: >
+      {% set solar_ok = (states(solar_entity) | float(0)) >= (solar_production_threshold | float(0)) %}
+      {% set import_ok = (states(grid_import_entity) | float(999999)) <= (grid_import_threshold | float(0)) %}
+      {% set export_ok = (states(grid_export_entity) | float(0)) >= (grid_export_threshold | float(0)) %}
+      {% set enabled = [use_solar_threshold, use_grid_import_threshold, use_grid_export_threshold] | select('eq', true) | list | count %}
+      {% set passed = ((use_solar_threshold and solar_ok) | int) + ((use_grid_import_threshold and import_ok) | int) + ((use_grid_export_threshold and export_ok) | int) %}
+      {% set thresholds_ok = enabled > 0 and ((threshold_logic == 'or' and passed > 0) or (threshold_logic == 'and' and passed == enabled)) %}
+      {{ not thresholds_ok }}
+    for: !input turn_off_delay
+
+action:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: turn_on
+          - and: !input on_action_conditions
+        sequence:
+          - choose: []
+            default: !input device_on_action
+      - conditions:
+          - condition: trigger
+            id: turn_off
+          - and: !input off_action_conditions
+        sequence:
+          - choose: []
+            default: !input device_off_action
